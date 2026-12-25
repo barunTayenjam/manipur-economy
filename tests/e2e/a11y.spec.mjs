@@ -42,4 +42,23 @@ test.describe('accessibility', () => {
 
     expect(blocking).toEqual([]);
   });
+
+  // Regression: audit 2026-12-09 flagged sub-11px functional numerals.
+  // The floor is 11px computed at the narrowest supported viewport (320px).
+  test('text floor: functional numerals render >= 11px at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
+
+    const sizes = await page.$$eval('.sec-no, .toc-num, .fn-num, sup.ref', (els) =>
+      els.map((el) => ({
+        cls: el.className,
+        text: (el.textContent || '').trim().slice(0, 8),
+        px: parseFloat(getComputedStyle(el).fontSize),
+      }))
+    );
+    expect(sizes.length).toBeGreaterThan(20); // sanity: selectors actually matched
+
+    const below = sizes.filter((s) => s.px < 11);
+    expect(below, `numerals below 11px floor: ${JSON.stringify(below)}`).toEqual([]);
+  });
 });

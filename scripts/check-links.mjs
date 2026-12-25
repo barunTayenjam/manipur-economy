@@ -4,6 +4,7 @@
  * CI: runs weekly via GitHub Actions schedule
  */
 import { readFileSync } from 'node:fs';
+import { archivedOriginalUrls, classifyBroken, decodeHtmlUrl } from './lib/links.mjs';
 
 const HTML = readFileSync('index.html', 'utf8');
 
@@ -12,8 +13,8 @@ const srcRegex = /src=["']([^"']+)["']/g;
 
 const urls = new Set();
 let match;
-while ((match = hrefRegex.exec(HTML))) urls.add(match[1]);
-while ((match = srcRegex.exec(HTML))) urls.add(match[1]);
+while ((match = hrefRegex.exec(HTML))) urls.add(decodeHtmlUrl(match[1]));
+while ((match = srcRegex.exec(HTML))) urls.add(decodeHtmlUrl(match[1]));
 
 const external = [...urls].filter((u) => {
   try {
@@ -26,6 +27,12 @@ const external = [...urls].filter((u) => {
 
 // Domains that block HEAD or require JS — treat 403/405 as OK
 const ALLOW_403 = ['economictimes.indiatimes.com', 'frontline.thehindu.com'];
+
+// Auth walls: article exists for human readers (registration/paywall), bots get 401
+const ALLOW_401 = ['reuters.com'];
+
+// Dead URLs that carry a web.archive.org fallback in the page — warn, not fatal
+const ARCHIVED = archivedOriginalUrls(HTML);
 
 console.log(`Checking ${external.length} external links...`);
 
@@ -43,6 +50,23 @@ async function checkUrl(url, retries = 2) {
       });
       clearTimeout(timeout);
       if (res.ok || res.status === 405) return { url, status: res.status, ok: true };
+      if (res.status === 429) {
+        // archive.org aggressively rate-limits HEADs but serves browsers fine;
+        // snapshot timestamps were verified by GET in the enrichment workflow.
+        try {
+          if (new URL(url).hostname.endsWith('web.archive.org')) {
+            return {
+              url,
+              status: res.status,
+              ok: true,
+              note: 'rate-limited HEAD (snapshot verified)',
+            };
+          }
+        } catch {
+          /* fall through */
+        }
+        return { url, status: res.status, ok: false, error: 'HTTP 429' };
+      }
       if (res.status === 403) {
         try {
           if (ALLOW_403.some((d) => new URL(url).hostname.includes(d))) {
@@ -52,6 +76,16 @@ async function checkUrl(url, retries = 2) {
           /* fall through */
         }
         return { url, status: res.status, ok: false, error: 'HTTP 403' };
+      }
+      if (res.status === 401) {
+        try {
+          if (ALLOW_401.some((d) => new URL(url).hostname.includes(d))) {
+            return { url, status: res.status, ok: true, note: 'auth wall (human-accessible)' };
+          }
+        } catch {
+          /* fall through */
+        }
+        return { url, status: res.status, ok: false, error: 'HTTP 401' };
       }
       if (res.status >= 400 && res.status < 500) {
         return { url, status: res.status, ok: false, error: `HTTP ${res.status}` };
@@ -73,15 +107,22 @@ async function run() {
     results.push(...batchResults);
   }
   const broken = results.filter((r) => !r.ok);
+  const { fatal, warn } = classifyBroken(broken, ARCHIVED);
   console.log(`\nOK: ${results.length - broken.length}/${results.length}`);
-  if (broken.length) {
-    console.log(`\nBROKEN (${broken.length}):`);
-    for (const b of broken) {
+  if (warn.length) {
+    console.log(`\nWARN — dead but archived in page (${warn.length}):`);
+    for (const b of warn) {
+      console.log(`  ${b.status || 'ERR'} ${b.url} → ${b.note}`);
+    }
+  }
+  if (fatal.length) {
+    console.log(`\nBROKEN (${fatal.length}):`);
+    for (const b of fatal) {
       console.log(`  ${b.status || 'ERR'} ${b.url}${b.error ? ` → ${b.error}` : ''}`);
     }
     process.exitCode = 1;
   } else {
-    console.log('All links healthy');
+    console.log('All unarchived links healthy');
   }
 }
 

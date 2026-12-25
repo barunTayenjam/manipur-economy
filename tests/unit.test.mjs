@@ -2,7 +2,7 @@
    UNIT TESTS — "The Price of Conflict" UI polish
    Run: npm test  (or: node tests/unit.test.mjs)
    ============================================================= */
-import { readFileSync, readdirSync } from 'fs';
+import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
 
@@ -81,6 +81,10 @@ function ok(condition, msg) {
 
 function includes(str, sub, msg) {
   if (!str.includes(sub)) throw new Error(msg || `expected to include "${sub}"`);
+}
+
+function excludes(str, sub, msg) {
+  if (str.includes(sub)) throw new Error(msg || `expected NOT to include "${sub}"`);
 }
 
 function matches(str, regex, msg) {
@@ -429,15 +433,15 @@ test('buildConfigs maps editorial JSON to 3 Chart.js configs', () => {
   // official counts (cumulative totals live on the line, not the bars).
   ok(configs['chart-death'].type === 'bar', 'death bars show interval deaths');
   const deathBars = configs['chart-death'].data.datasets[0];
-  ok(deathBars.data.length === 5, 'death 5 intervals');
+  ok(deathBars.data.length === 6, 'death 6 intervals');
   ok(
-    JSON.stringify(deathBars.data) === JSON.stringify([60, 81, 117, 48, 40]),
-    'death interval values (60/81/117/48/40)'
+    JSON.stringify(deathBars.data) === JSON.stringify([60, 81, 117, 48, 40, 1]),
+    'death interval values (60/81/117/48/40/1)'
   );
   const deathLine = configs['chart-death'].data.datasets[1];
   ok(deathLine && deathLine.type === 'line', 'cumulative total drawn as line overlay');
   ok(
-    JSON.stringify(deathLine.data) === JSON.stringify([60, 141, 258, 306, 346]),
+    JSON.stringify(deathLine.data) === JSON.stringify([60, 141, 258, 306, 346, 347]),
     'cumulative totals match official statements'
   );
   ok(
@@ -694,8 +698,8 @@ test('FAQ has 10 questions', () => {
   ok(faqItems >= 8 && faqItems <= 12, `expected 8-12 FAQ items, got ${faqItems}`);
 });
 
-test('human-toll figures render static (no count-up on 346 / 28,899)', () => {
-  matches(html, /data-static="1"[^>]*data-count-to="346"/, 'lives lost static');
+test('human-toll figures render static (no count-up on 347 / 28,899)', () => {
+  matches(html, /data-static="1"[^>]*data-count-to="347"/, 'lives lost static');
   matches(html, /data-static="1"[^>]*data-count-to="28899"/, 'displaced static');
   matches(html, /data-count-to="523"/, 'non-toll figures still animate');
 });
@@ -902,6 +906,152 @@ test('contributing + templates present', () => {
   readFileSync('.github/ISSUE_TEMPLATE/bug_report.md', 'utf8');
   readFileSync('.github/ISSUE_TEMPLATE/content_update.md', 'utf8');
   readFileSync('.github/PULL_REQUEST_TEMPLATE.md', 'utf8');
+});
+
+/* ---- ARCHIVE FALLBACKS (audit 2026-12-09) ----
+   Citation integrity: dead citations with a verified Wayback snapshot must
+   carry an adjacent archive link; dead-with-no-archive must be de-linked or
+   removed; bot-blocked-but-alive (auth walls) stay linked and are allowlisted
+   in scripts/check-links.mjs. */
+console.log('\n\x1b[1m─── ARCHIVE FALLBACKS ───\x1b[0m');
+
+// Verified dead + verified Wayback snapshot exists (probed 2026-12-09).
+const ARCHIVE_FALLBACK_REQUIRED = [
+  'ndtv.com/india-news/kuki-group-ends-blockade-manipur-governor-reviews-security-situation-7404561',
+  'ndtv.com/india-news/2-000-trucks-stranded-on-nh-2-in-manipur-as-rival-groups-continue-blockades-11518328',
+  'ndtv.com/india-news/us-envoy-sergio-gor-visits-manipur-meets-governor-chief-minister-12033819',
+  'telegraphindia.com/north-east/manipur-cm-claims-ethnic-conflict-caused-rs-1200-crore-gst-revenue-loss-in-state-since-2023/cid/2180203',
+];
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+test('every dead-with-archive citation has an archive fallback link', () => {
+  for (const u of ARCHIVE_FALLBACK_REQUIRED) {
+    const re = new RegExp(
+      `href="https://web\\.archive\\.org/web/\\d{4,14}/[^"]*${escapeRe(u)}"`,
+      'i'
+    );
+    matches(html, re, `no archive fallback link for ${u}`);
+  }
+});
+
+test('archive fallback sits in the same block as the original citation', () => {
+  // Blocks: timeline <td> details, source-list items, exhibit cards, footnotes.
+  const blocks = html.match(/<td[\s\S]*?<\/td>|<li[\s\S]*?<\/li>|<p[\s\S]*?<\/p>/g);
+  ok(blocks && blocks.length > 100, 'html block parse found nothing');
+  for (const u of ARCHIVE_FALLBACK_REQUIRED) {
+    const host = blocks.filter((b) => b.includes(u));
+    ok(host.length > 0, `original citation ${u} not found in any block (check URL spelling)`);
+    const withFallback = host.filter((b) => /web\.archive\.org\/web\/\d{4,14}\//.test(b));
+    ok(withFallback.length > 0, `archive fallback for ${u} is not adjacent to its original link`);
+  }
+});
+
+test('frontline citation points at live .ece URL, not dead .html', () => {
+  excludes(
+    html,
+    'frontline.thehindu.com/the-nation/manipur-violence-war-of-maps/article70981838.html',
+    'stale .html frontline URL still cited'
+  );
+  includes(
+    html,
+    'frontline.thehindu.com/the-nation/manipur-violence-war-of-maps/article70981838.ece'
+  );
+});
+
+test('dead unarchived sources are de-linked, not cited as live hrefs', () => {
+  // manipur.org Nov-2023 article: 508 loop, no Wayback/archive.today capture.
+  excludes(
+    html,
+    'href="https://manipur.org/news/2023/11/16/manipur-cotu-reimposes-economic-blockade-on-nh-2-and-nh-37-northeast-live/"',
+    'dead unarchived manipur.org article still linked'
+  );
+  // business-northeast: server unreachable, no capture; further-reading only.
+  excludes(
+    html,
+    'business-northeast.com/manipur-economic-collapse-amid-unrest',
+    'dead unarchived business-northeast source still present'
+  );
+});
+
+test('classifyBroken separates fatal breaks from archived warnings', async () => {
+  const { classifyBroken } = await import('../scripts/lib/links.mjs');
+  const broken = [
+    { url: 'https://a.example/x', ok: false, status: 403 },
+    { url: 'https://b.example/y', ok: false, error: 'DNS' },
+    { url: 'https://c.example/z', ok: false, status: 404 },
+  ];
+  const archived = new Set(['https://a.example/x']);
+  const { fatal, warn } = classifyBroken(broken, archived);
+  ok(fatal.length === 2, `expected 2 fatal, got ${fatal.length}`);
+  ok(warn.length === 1, `expected 1 warn, got ${warn.length}`);
+  ok(
+    fatal.every((f) => f.url !== 'https://a.example/x'),
+    'fatal has archived url'
+  );
+  ok(warn[0].url === 'https://a.example/x', 'warn missing archived url');
+  ok(
+    classifyBroken([], new Set()).fatal.length === 0 &&
+      classifyBroken([], new Set()).warn.length === 0,
+    'empty inputs should produce empty outputs'
+  );
+});
+
+console.log('\n\x1b[1m─── DEV TOOLING ───\x1b[0m');
+
+test('decodeHtmlUrl unescapes HTML entities for network checks', async () => {
+  const { decodeHtmlUrl } = await import('../scripts/lib/links.mjs');
+  const raw =
+    'https://e-pao.net/epSubPageSelector.asp?src=X_20261104&amp;ch=announcements&amp;sub1=Ann_2026';
+  const decoded = decodeHtmlUrl(raw);
+  ok(
+    decoded ===
+      'https://e-pao.net/epSubPageSelector.asp?src=X_20261104&ch=announcements&sub1=Ann_2026',
+    `decode wrong: ${decoded}`
+  );
+  ok(
+    decodeHtmlUrl('https://a.example/x?y=1&z=2') === 'https://a.example/x?y=1&z=2',
+    'plain url must pass through'
+  );
+});
+
+test('archivedOriginalUrls maps entity-encoded originals to decoded set', async () => {
+  const { archivedOriginalUrls } = await import('../scripts/lib/links.mjs');
+  const set = archivedOriginalUrls(
+    '<a href="https://web.archive.org/web/20260101000000/https://x.example/a?b=1&amp;c=2">archived</a>'
+  );
+  ok(set.has('https://x.example/a?b=1&c=2'), `set missing decoded: ${[...set]}`);
+});
+
+test('playwright config auto-defaults browsers path to .pw-browsers', () => {
+  // Child import keeps this test process env clean; repo-local cache is the
+  // default when present and PLAYWRIGHT_BROWSERS_PATH is unset (CI sets its own).
+  const baseEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k !== 'PLAYWRIGHT_BROWSERS_PATH')
+  );
+  const probe = `
+    import { pathToFileURL } from 'node:url';
+    await import(pathToFileURL('playwright.config.mjs'));
+    console.log(process.env.PLAYWRIGHT_BROWSERS_PATH ?? 'UNSET');
+  `;
+  const localDefault = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
+    encoding: 'utf8',
+    env: baseEnv,
+  }).trim();
+  if (existsSync('.pw-browsers')) {
+    ok(
+      localDefault === join(process.cwd(), '.pw-browsers'),
+      `expected ${join(process.cwd(), '.pw-browsers')}, got ${localDefault}`
+    );
+  } else {
+    ok(localDefault === 'UNSET', 'no .pw-browsers dir: default must stay unset');
+  }
+
+  const preset = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
+    encoding: 'utf8',
+    env: { ...baseEnv, PLAYWRIGHT_BROWSERS_PATH: '/custom' },
+  }).trim();
+  ok(preset === '/custom', `preset env must survive, got ${preset}`);
 });
 
 /* ---- SUMMARY (after async tests settle) ---- */

@@ -108,7 +108,7 @@ else ok('named author present');
 try {
   const llms = readFileSync('llms.txt', 'utf8');
   for (const needle of [
-    '346',
+    '347',
     '28,899',
     '523',
     '₹1,200',

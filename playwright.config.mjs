@@ -1,4 +1,13 @@
 import { defineConfig } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Local convenience: default to the repo-local browser cache (.pw-browsers/)
+// when present and PLAYWRIGHT_BROWSERS_PATH is unset. CI installs its own
+// browsers and sets nothing — there the guard is a no-op.
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('.pw-browsers')) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH = join(process.cwd(), '.pw-browsers');
+}
 
 export default defineConfig({
   testDir: './tests',
